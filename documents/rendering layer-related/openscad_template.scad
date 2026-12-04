@@ -172,3 +172,99 @@ module extrude_2d_path(points_set, width = 2, fragments = 100, height = 10, shap
 //extrude_2d_path(points_set, width = 2, fragments = 100, height = 10, shape = "circle");
 //extrude_2d_path(points_set, width = 2, height = 10, shape = "square");
 
+/**********************/
+
+//11
+//Asset-bound calculation
+//Supports one point set or multiple point sets.
+
+//Returns true if an item is a coordinate point.
+function is_point(item) =
+    is_list(item) &&
+    len(item) >= 2 &&
+    is_num(item[0]) &&
+    is_num(item[1]);
+
+//Converts one point set or multiple point sets
+//into one list for calculating common bounds.
+function flatten_points(point_data) =
+    len(point_data) == 0
+        ? []
+        : is_point(point_data[0])
+            ? point_data
+            : [
+                for (point_set = point_data)
+                    for (point = point_set)
+                        point
+              ];
+
+//Returns the minimum x and y coordinates
+//across the complete asset.
+function min_x(point_data) =
+    min([
+        for (point = flatten_points(point_data))
+            point[0]
+    ]);
+
+function min_y(point_data) =
+    min([
+        for (point = flatten_points(point_data))
+            point[1]
+    ]);
+
+//Internal placement module.
+//The edge allowance accounts for geometry
+//extending beyond the supplied coordinates.
+module place_at_origin(
+    point_data,
+    edge_allowance = 0
+) {
+    dx = -min_x(point_data) + edge_allowance;
+    dy = -min_y(point_data) + edge_allowance;
+
+    echo(
+        "Source minimum coordinates:",
+        [min_x(point_data), min_y(point_data)]
+    );
+
+    echo(
+        "Applied asset translation:",
+        [dx, dy]
+    );
+
+    translate([dx, dy, 0])
+        children();
+}
+/**********************/
+
+//12
+//Common asset-placement modules
+
+//For paths:
+//The points define the path centerline.
+//Half the path width is therefore added so that
+//the rendered lower-left boundary begins at (0, 0).
+module place_path_at_origin(
+    point_data,
+    width
+) {
+    place_at_origin(
+        point_data = point_data,
+        edge_allowance = width / 2
+    )
+        children();
+}
+
+//For polygons:
+//The points define the polygon boundary directly,
+//so no additional edge allowance is required.
+module place_polygon_at_origin(
+    point_data
+) {
+    place_at_origin(
+        point_data = point_data,
+        edge_allowance = 0
+    )
+        children();
+}
+//**********************/
