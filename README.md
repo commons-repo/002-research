@@ -41,6 +41,7 @@ Kitami Institute of Technology, Japan
 ├── interactive-spline-curves.html               # Learning tool for spline curve
 ├── system-A1-single-version.html                # Single segment version of System A1 (Early Experimentation)
 ├── system-A2-single-version.html                # Single segment version of System A2 (Early Experimentation)
+├── points-on-canvas-viewer.html                 # Tool for placing generated points on the canvas
 │
 ├── js-css/                                      # JavaScript libraries, stylesheets, and scripts
 │   ├── d3.v6.min.js                             # D3.js library for visualizations
