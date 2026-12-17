@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Points-on-Canvas Viewer</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      margin: 8px;
+      color: #111;
+      background: #fff;
+    }
+    h3 { text-align: center; }
+    #settings, #displayControls, #status {
+      text-align: center;
+    }
+    #settings { margin-bottom: 0; }
+    #displayControls { margin-top: 10px; }
+    canvas {
+      border: 1px solid black;
+      display: block;
+      margin: 20px auto;
+      width: 800px;
+      height: 600px;
+      max-width: calc(100vw - 20px);
+      object-fit: contain;
+    }
+    input { margin: 5px; }
+    .option { display: inline-block; margin: 5px 10px; }
+    #status {
+      min-height: 1.4em;
+      margin-top: 8px;
+      font-size: 0.95rem;
+    }
+    .error { color: #a00000; }
+    .ok { color: #145a20; }
+    button, select, input[type="number"] { font: inherit; }
+    #viewDialog { width: min(520px, calc(100vw - 32px)); border: 1px solid #555; border-radius: 8px; padding: 18px; }
+    #viewDialog::backdrop { background: rgba(0,0,0,.35); }
+    .dialogGrid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 18px; align-items: center; }
+    .dialogGrid label { display: grid; gap: 4px; text-align: left; }
+    .dialogActions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+    #setControls { text-align: center; margin-top: 10px; }
+    #viewSettingsButton { margin-left: 12px; }
+    #status { display: inline; margin-left: 8px; }
+    @media (max-width: 830px) {
+      canvas {
+        width: calc(100vw - 20px);
+        height: auto;
+      }
+    }
+  </style>
+</head>
+<body>
+  <h3>Points-on-Canvas Viewer</h3>
+
+  <div id="settings">
+    <label for="imageLoader">Reference image:</label>
+    <input type="file" id="imageLoader" accept="image/*">
+    <label for="csvLoader">Point data:</label>
+    <input type="file" id="csvLoader" accept=".csv,text/csv">
+  </div>
+
+  <canvas id="canvas" width="800" height="600"></canvas>
+
+  <div id="displayControls">
+    <label class="option">
+      <input type="checkbox" id="showControlScatter" checked>
+      Control scatter
+    </label>
+    <label class="option">
+      <input type="checkbox" id="showControlLine" checked>
+      Control line
+    </label>
+    <label class="option">
+      <input type="checkbox" id="showDenseScatter" checked>
+      Dense scatter
+    </label>
+    <label class="option">
+      <input type="checkbox" id="showDenseLine" checked>
+      Dense line
+    </label>
+  </div>
+
+  <div id="setControls">
+    <label for="setSelector">Displayed set:</label>
+    <select id="setSelector" disabled>
+      <option value="__all__">All sets</option>
+    </select>
+    <button type="button" id="viewSettingsButton">View settings</button>
+    <span id="status" aria-live="polite">(Load the prepared reference image and the exported CSV point file.)</span>
+  </div>
+
+  <dialog id="viewDialog" aria-labelledby="viewDialogTitle">
+    <form method="dialog" id="viewSettingsForm">
+      <h3 id="viewDialogTitle">View settings</h3>
+      <div class="dialogGrid">
+        <label>Control color
+          <select id="controlColor">
+            <option value="red" selected>Red</option><option value="blue">Blue</option><option value="white">White</option><option value="black">Black</option><option value="yellow">Yellow</option><option value="orange">Orange</option><option value="purple">Purple</option><option value="green">Green</option>
+          </select>
+        </label>
+        <label>Dense color
+          <select id="denseColor">
+            <option value="blue" selected>Blue</option><option value="red">Red</option><option value="white">White</option><option value="black">Black</option><option value="yellow">Yellow</option><option value="orange">Orange</option><option value="purple">Purple</option><option value="green">Green</option>
+          </select>
+        </label>
+        <label>Control marker radius
+          <input type="number" id="controlRadius" min="1" max="20" step="1" value="5">
+        </label>
+        <label>Dense marker radius
+          <input type="number" id="denseRadius" min="1" max="20" step="1" value="3">
+        </label>
+        <label>Control line width
+          <input type="number" id="controlLineWidth" min="0.5" max="15" step="0.5" value="1">
+        </label>
+        <label>Dense line width
+          <input type="number" id="denseLineWidth" min="0.5" max="15" step="0.5" value="1">
+        </label>
+      </div>
+      <div class="dialogActions">
+        <button type="button" id="resetViewSettings">Reset defaults</button>
+        <button type="submit">Close</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script>
+    document.addEventListener('DOMContentLoaded', () => {
+      const canvas = document.getElementById('canvas');
+      const ctx = canvas.getContext('2d');
+      const imageLoader = document.getElementById('imageLoader');
+      const csvLoader = document.getElementById('csvLoader');
+      const showControlScatter = document.getElementById('showControlScatter');
+      const showControlLine = document.getElementById('showControlLine');
+      const showDenseScatter = document.getElementById('showDenseScatter');
+      const showDenseLine = document.getElementById('showDenseLine');
+      const status = document.getElementById('status');
+      const setSelector = document.getElementById('setSelector');
+      const viewSettingsButton = document.getElementById('viewSettingsButton');
+      const viewDialog = document.getElementById('viewDialog');
+      const resetViewSettings = document.getElementById('resetViewSettings');
+      const controlColor = document.getElementById('controlColor');
+      const denseColor = document.getElementById('denseColor');
+      const controlRadius = document.getElementById('controlRadius');
+      const denseRadius = document.getElementById('denseRadius');
+      const controlLineWidth = document.getElementById('controlLineWidth');
+      const denseLineWidth = document.getElementById('denseLineWidth');
+
+      let img = new Image();
+      let imageLoaded = false;
+      let imgScale = 1;
+      let imgOffsetX = 0;
+      let imgOffsetY = 0;
+      let pointSets = new Map();
+
+      function setStatus(message, type = '') {
+        status.textContent = `(${message})`;
+        status.className = type;
+      }
+
+      imageLoader.addEventListener('change', event => {
+        const file = event.target.files[0];
+        if (!file) return;
+
+        const reader = new FileReader();
+        reader.onload = e => { img.src = e.target.result; };
+        reader.onerror = () => setStatus('The selected image could not be read.', 'error');
+        reader.readAsDataURL(file);
+
+        img.onload = () => {
+          const scaleX = canvas.width / img.width;
+          const scaleY = canvas.height / img.height;
+          imgScale = Math.min(scaleX, scaleY);
+          imgOffsetX = (canvas.width - img.width * imgScale) / 2;
+          imgOffsetY = (canvas.height - img.height * imgScale) / 2;
+          imageLoaded = true;
+          redraw();
+          setStatus(`Image loaded: ${img.width} × ${img.height} px; displayed at uniform scale ${imgScale.toFixed(5)}.`, 'ok');
+        };
+        img.onerror = () => setStatus('The selected file is not a readable image.', 'error');
+      });
+
+      csvLoader.addEventListener('change', event => {
+        const file = event.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = e => {
+          try {
+            pointSets = parsePointCsv(e.target.result);
+            populateSetSelector();
+            redraw();
+            updatePointStatus();
+          } catch (error) {
+            pointSets = new Map();
+            redraw();
+            setStatus(error.message, 'error');
+          }
+        };
+        reader.onerror = () => setStatus('The selected CSV file could not be read.', 'error');
+        reader.readAsText(file);
+      });
+
+      showControlScatter.addEventListener('change', redraw);
+      showControlLine.addEventListener('change', redraw);
+      showDenseScatter.addEventListener('change', redraw);
+      showDenseLine.addEventListener('change', redraw);
+      setSelector.addEventListener('change', () => { redraw(); updatePointStatus(); });
+      viewSettingsButton.addEventListener('click', () => viewDialog.showModal());
+      [controlColor, denseColor, controlRadius, denseRadius, controlLineWidth, denseLineWidth].forEach(control => {
+        control.addEventListener('input', redraw);
+      });
+      resetViewSettings.addEventListener('click', () => {
+        controlColor.value = 'red'; denseColor.value = 'blue';
+        controlRadius.value = '5'; denseRadius.value = '3';
+        controlLineWidth.value = '1'; denseLineWidth.value = '1';
+        redraw();
+      });
+
+      function populateSetSelector() {
+        setSelector.innerHTML = '<option value="__all__">All sets</option>';
+        pointSets.forEach((_, name) => {
+          const option = document.createElement('option');
+          option.value = name;
+          option.textContent = `Set ${name}`;
+          setSelector.appendChild(option);
+        });
+        setSelector.disabled = pointSets.size === 0;
+      }
+
+      function selectedEntries() {
+        if (setSelector.value === '__all__') return Array.from(pointSets.entries());
+        const set = pointSets.get(setSelector.value);
+        return set ? [[setSelector.value, set]] : [];
+      }
+
+      function updatePointStatus() {
+        const entries = selectedEntries();
+        let controlCount = 0, denseCount = 0;
+        entries.forEach(([, set]) => { controlCount += set.control.length; denseCount += set.dense.length; });
+        const scope = setSelector.value === '__all__' ? `${entries.length} sets` : `Set ${setSelector.value}`;
+        setStatus(`Point data displayed: ${scope}, ${controlCount} control points, ${denseCount} dense points.`, 'ok');
+      }
+
+      function numericValue(input, fallback, min, max) {
+        const value = Number(input.value);
+        return Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback;
+      }
+
+      function parsePointCsv(text) {
+        const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/).filter(line => line.trim() !== '');
+        if (lines.length < 2) throw new Error('The CSV file contains no point records.');
+
+        const header = splitCsvLine(lines[0]).map(value => value.trim().toLowerCase());
+        const required = ['set', 'type', 'x', 'y'];
+        const index = {};
+        required.forEach(name => {
+          index[name] = header.indexOf(name);
+          if (index[name] === -1) throw new Error(`Missing required CSV column: ${name}.`);
+        });
+
+        const sets = new Map();
+        for (let i = 1; i < lines.length; i++) {
+          const cells = splitCsvLine(lines[i]);
+          const setName = (cells[index.set] || '').trim();
+          const type = (cells[index.type] || '').trim().toLowerCase();
+          const x = Number((cells[index.x] || '').trim());
+          const y = Number((cells[index.y] || '').trim());
+
+          if (!setName || !['control', 'dense'].includes(type) || !Number.isFinite(x) || !Number.isFinite(y)) {
+            throw new Error(`Invalid point record at CSV line ${i + 1}.`);
+          }
+          if (!sets.has(setName)) sets.set(setName, { control: [], dense: [] });
+          sets.get(setName)[type].push({ x, y });
+        }
+        return sets;
+      }
+
+      function splitCsvLine(line) {
+        const values = [];
+        let current = '';
+        let quoted = false;
+        for (let i = 0; i < line.length; i++) {
+          const char = line[i];
+          if (char === '"') {
+            if (quoted && line[i + 1] === '"') { current += '"'; i++; }
+            else quoted = !quoted;
+          } else if (char === ',' && !quoted) {
+            values.push(current); current = '';
+          } else current += char;
+        }
+        values.push(current);
+        return values;
+      }
+
+      function redraw() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        if (imageLoaded) {
+          ctx.drawImage(img, imgOffsetX, imgOffsetY, img.width * imgScale, img.height * imgScale);
+        }
+        const cr = numericValue(controlRadius, 5, 1, 20);
+        const dr = numericValue(denseRadius, 3, 1, 20);
+        const clw = numericValue(controlLineWidth, 1, 0.5, 15);
+        const dlw = numericValue(denseLineWidth, 1, 0.5, 15);
+        selectedEntries().forEach(([, set]) => {
+          if (showDenseLine.checked) drawPointLine(set.dense, denseColor.value, dlw);
+          if (showControlLine.checked) drawPointLine(set.control, controlColor.value, clw);
+          if (showDenseScatter.checked) drawPointScatter(set.dense, denseColor.value, dr);
+          if (showControlScatter.checked) drawPointScatter(set.control, controlColor.value, cr);
+        });
+      }
+
+      function drawPointScatter(points, color, radius) {
+        points.forEach(point => {
+          ctx.beginPath();
+          ctx.arc(point.x, point.y, radius, 0, Math.PI * 2);
+          ctx.fillStyle = color;
+          ctx.fill();
+        });
+      }
+
+      function drawPointLine(points, color, width) {
+        if (points.length < 2) return;
+        ctx.beginPath();
+        ctx.moveTo(points[0].x, points[0].y);
+        for (let i = 1; i < points.length; i++) {
+          ctx.lineTo(points[i].x, points[i].y);
+        }
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
+        ctx.stroke();
+      }
+
+      redraw();
+    });
+  </script>
+</body>
+</html>
